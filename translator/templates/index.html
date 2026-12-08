@@ -1,0 +1,104 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Language Translator</title>
+<style>
+:root{color-scheme:light;--bg:#eef2f6;--panel:#fff;--ink:#14243a;--line:#b8c5d6;--accent:#1c55c7;--on:#fff;--out:#fff4c7}
+@media (prefers-color-scheme:dark){:root{color-scheme:dark;--bg:#101722;--panel:#192334;--ink:#e8eef7;--line:#3b4b66;--accent:#8db2ff;--on:#0c1524;--out:#2d2a18}}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 system-ui,sans-serif}
+main{max-width:920px;margin:auto;padding:24px 16px}
+.langs,.actions{display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin:8px 0}
+.panes{display:grid;grid-template-columns:repeat(auto-fit,minmax(280px,1fr));gap:16px}
+select,input,button,textarea{font:inherit;color:inherit;background:var(--panel);border:1px solid var(--line);border-radius:6px;padding:8px 12px}
+.langs select{flex:1}
+button{cursor:pointer}
+.primary{background:var(--accent);color:var(--on);border-color:var(--accent);font-weight:600}
+button:disabled{opacity:.5;cursor:wait}
+textarea{width:100%;min-height:220px;resize:vertical;font-size:1.25rem}
+#output{background:var(--out)}
+details{margin-top:20px}
+</style>
+</head>
+<body>
+<main>
+<h1>Language Translator</h1>
+<div class="langs">
+  <select id="from" aria-label="Source language"><option value="auto">Detect language</option>{% for c, n in languages.items() %}<option value="{{ c }}"{% if c == "en" %} selected{% endif %}>{{ n }}</option>{% endfor %}</select>
+  <button id="swap" aria-label="Swap languages">⇄</button>
+  <select id="to" aria-label="Target language">{% for c, n in languages.items() %}<option value="{{ c }}"{% if c == "ur" %} selected{% endif %}>{{ n }}</option>{% endfor %}</select>
+</div>
+<div class="panes">
+  <section>
+    <textarea id="input" dir="auto" maxlength="5000" placeholder="Type or paste text" aria-label="Text to translate"></textarea>
+    <div class="actions"><button class="primary" id="go">Translate</button><button data-speak="input">Listen</button><button data-copy="input">Copy</button></div>
+  </section>
+  <section>
+    <textarea id="output" dir="auto" readonly placeholder="Translation appears here" aria-label="Translation"></textarea>
+    <div class="actions"><button data-speak="output">Listen</button><button data-copy="output">Copy</button></div>
+  </section>
+</div>
+<p id="status" role="status"></p>
+</main>
+<script>
+const $ = id => document.getElementById(id);
+const LANGS = {{ languages|tojson }};
+
+const say = msg => $("status").textContent = msg;
+
+$("go").onclick = async () => {
+  const text = $("input").value.trim();
+  if (!text) return say("Enter some text to translate.");
+  $("go").disabled = true;
+  $("output").value = "";
+  say("Translating…");
+  try {
+    const res = await fetch("/api/translate", {
+      method: "POST",
+      headers: {"Content-Type": "application/json"},
+      body: JSON.stringify({text, source: $("from").value, target: $("to").value})
+    });
+    const data = await res.json();
+    if (!res.ok) throw new Error(data.error);
+    $("output").value = data.translation;
+    say("Translated.");
+  } catch (e) {
+    say("Could not translate: " + e.message);
+  } finally {
+    $("go").disabled = false;
+  }
+};
+
+$("input").onkeydown = e => { if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) $("go").click(); };
+
+$("swap").onclick = () => {
+  if ($("from").value === "auto") return say("Choose a source language before swapping.");
+  [$("from").value, $("to").value] = [$("to").value, $("from").value];
+  [$("input").value, $("output").value] = [$("output").value || $("input").value, ""];
+};
+
+document.querySelectorAll("[data-copy]").forEach(b => b.onclick = async () => {
+  const box = $(b.dataset.copy);
+  if (!box.value) return say("Nothing to copy yet.");
+  try { await navigator.clipboard.writeText(box.value); say("Copied."); }
+  catch { box.select(); say("Press Ctrl+C or Cmd+C to copy the selected text."); }
+});
+
+document.querySelectorAll("[data-speak]").forEach(b => b.onclick = () => {
+  const id = b.dataset.speak, text = $(id).value;
+  const lang = $(id === "input" ? "from" : "to").value;
+  if (!text) return say("Nothing to read yet.");
+  if (!window.speechSynthesis) return say("This browser does not support text-to-speech.");
+  const voices = speechSynthesis.getVoices();
+  const voice = voices.find(v => v.lang.toLowerCase().startsWith(lang));
+  if (voices.length && lang !== "auto" && !voice) return say("No voice for " + LANGS[lang] + " is installed on this device.");
+  const u = new SpeechSynthesisUtterance(text);
+  if (voice) { u.voice = voice; u.lang = voice.lang; }
+  speechSynthesis.cancel();
+  speechSynthesis.speak(u);
+});
+</script>
+</body>
+</html>
